@@ -102,6 +102,9 @@ class Nodes:
 
 
 class TestSettingsOwner:
+    @pytest.mark.skipif(
+        not hasattr(UICallContext, "node"), reason="KohakuTerrarium 3.0 has it"
+    )
     async def test_bots_that_run_in_other_processes(self, fake_check):
         for app_id in (APP_ID, "55"):
             CredentialStore().save(Credentials(app_id, SECRET))

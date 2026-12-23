@@ -22,7 +22,7 @@ speak.
 
 ## Install
 
-Requires KohakuTerrarium 2.2.0 or newer (below 3.0.0): the first core with the
+Requires KohakuTerrarium 2.2.0 or newer (below 4.0.0): the first core with the
 refactored module layout this package imports, on top of the UI extension
 system and the `path_arguments`, trigger `bind_host` and
 `host_resources_allowed` hooks it relies on.

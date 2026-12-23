@@ -132,10 +132,12 @@ def install(monkeypatch, tmp_path: Path, *, network: bool = True) -> None:
     monkeypatch.setattr(
         codex_auth_mod, "DEFAULT_TOKEN_PATH", kt_dir / "codex-auth.json"
     )
-    monkeypatch.setattr(api_keys_mod, "KT_DIR", kt_dir)
-    monkeypatch.setattr(backends_mod, "PROFILES_PATH", kt_dir / "llm_profiles.yaml")
-    monkeypatch.setattr(ui_prefs_mod, "KT_DIR", kt_dir)
-    monkeypatch.setattr(mcp_servers_mod, "KT_DIR", kt_dir)
+    profiles = kt_dir / "llm_profiles.yaml"
+    # KohakuTerrarium 2.x has these; 3.0 follows KT_CONFIG_DIR.
+    monkeypatch.setattr(api_keys_mod, "KT_DIR", kt_dir, raising=False)
+    monkeypatch.setattr(backends_mod, "PROFILES_PATH", profiles, raising=False)
+    monkeypatch.setattr(ui_prefs_mod, "KT_DIR", kt_dir, raising=False)
+    monkeypatch.setattr(mcp_servers_mod, "KT_DIR", kt_dir, raising=False)
     for var in (
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
