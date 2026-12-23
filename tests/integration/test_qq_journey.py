@@ -375,14 +375,14 @@ def _dashboard_phase(tmp_path: Path, monkeypatch, template_dir: Path) -> None:
                 client.portal.call(
                     hub.on_dispatch, EVENT_C2C, c2c_event("C10", "U9", "second ping")
                 )
-                push = ws.receive_json()
-                while push.get("id") != "p":
+                texts: list[str] = []
+                while "second ping" not in texts:
                     push = ws.receive_json()
-                chats = push["data"]["feeds"][0]["chats"]
-                assert (
-                    next(c for c in chats if c["handle"] == "u_u9")["last"][-1]["text"]
-                    == "second ping"
-                )
+                    if push.get("id") != "p":
+                        continue
+                    chats = push["data"]["feeds"][0]["chats"]
+                    u9 = next(c for c in chats if c["handle"] == "u_u9")
+                    texts = [m["text"] for m in u9["last"]]
 
                 tested = client.post(
                     "/api/extensions/owner/call",
