@@ -1,6 +1,7 @@
 """Package-wide UI owner behind the dashboard's "QQ Bot" settings section.
 
-One instance per host process (``ui.handler``). It reports bound bots and
+One instance per host process (``ui.handler``). The bots themselves run beside the
+creatures, maybe in another process, and are asked through ``ui.node``. It reports bound bots and
 their gateway state, runs the QR bind flow and pushes each step, and
 handles manual entry, token tests and unbinding. Secrets never leave it.
 """
@@ -14,7 +15,7 @@ from kohakuterrarium.modules.ui_owner import UIOwnerMixin
 from kohakuterrarium.utils.logging import get_logger
 
 from kt_qqbot import api as qq_api
-from kt_qqbot import hub as hub_registry
+from kt_qqbot import node as bots_here
 from kt_qqbot.auth import bind as qq_bind
 from kt_qqbot.auth.credentials import ENV_APP_ID, Credentials, CredentialStore
 from kt_qqbot.errors import AdminRequired, BadOwnerArgument, QQBotError
@@ -50,46 +51,76 @@ class QQBotUI(UIOwnerMixin):
         self._bind_user: int | None = None
         self._viewers: dict[int, Any] = {}
         self._multi = False
+        self._node: Any = None
 
     @property
     def store(self) -> CredentialStore:
         """Return the credential store (resolved lazily so config-dir changes apply)."""
         return self._store or CredentialStore()
 
+    # ── the bots ───────────────────────────────────────────────────
+
+    def _note_node(self, context: Any) -> None:
+        self._node = getattr(context, "node", None) or self._node
+
+    async def _gateways(self) -> dict[str, dict[str, str]] | None:
+        """The open bots of every account; ``None`` when they do not answer."""
+        if self._node is None:
+            return bots_here.gateways(None)
+        try:
+            answers = await self._node.call_all("gateways")
+        except Exception as exc:
+            logger.warning("The QQ bots do not answer", error=str(exc))
+            return None
+        found: dict[str, dict[str, str]] = {}
+        for app_id, bot in (item for one in answers for item in one.items()):
+            if app_id not in found or bot["gateway"] == "ready":
+                found[app_id] = bot
+        return found
+
+    async def _apply_credentials(self, app_id: str) -> None:
+        if self._node is None:
+            await bots_here.apply_credentials(None, app_id=app_id)
+            return
+        await self._node.call_all("apply_credentials", app_id=app_id)
+
     # ── state ──────────────────────────────────────────────────────
 
-    def ui_state(self, context: Any = None) -> dict:
+    async def ui_state(self, context: Any = None) -> dict:
         """Return bots, gateway states and the bind flow; never a secret.
 
         Under multi-user mode only admins and the user who started a bind see
         its QR link.
         """
         self._note_viewer(context)
+        self._note_node(context)
         store = self.store
-        hubs = hub_registry.running_hubs()
+        gateways = await self._gateways()
+        closed = "not running" if gateways is not None else "unknown"
+        gateways = gateways or {}
         default = store.default_app_id()
         bots = []
         for app_id in store.list_app_ids():
-            hub = hubs.get(app_id)
+            bot = gateways.get(app_id, {})
             bots.append(
                 {
                     "app_id": app_id,
-                    "name": hub.bot_identity.get("username", "") if hub else "",
+                    "name": bot.get("name", ""),
                     "source": "file",
                     "default": app_id == default,
-                    "gateway": hub.status if hub else "not running",
+                    "gateway": bot.get("gateway", closed),
                 }
             )
         env_id = os.environ.get(ENV_APP_ID, "").strip()
         if env_id and env_id not in {b["app_id"] for b in bots}:
-            hub = hubs.get(env_id)
+            bot = gateways.get(env_id, {})
             bots.append(
                 {
                     "app_id": env_id,
-                    "name": hub.bot_identity.get("username", "") if hub else "",
+                    "name": bot.get("name", ""),
                     "source": "env",
                     "default": not default,
-                    "gateway": hub.status if hub else "not running",
+                    "gateway": bot.get("gateway", closed),
                 }
             )
         bind = dict(self._bind)
@@ -115,24 +146,25 @@ class QQBotUI(UIOwnerMixin):
         while len(self._viewers) > MAX_VIEWERS:
             self._viewers.pop(next(iter(self._viewers)))
 
-    def _push(self) -> None:
+    async def _push(self) -> None:
         """Push state: one untargeted push, or one per signed-in viewer under L4."""
         if not self._multi:
-            self.ui_emit("state", self.ui_state())
+            self.ui_emit("state", await self.ui_state())
             return
         for user_id, context in list(self._viewers.items()):
-            self.ui_emit("state", self.ui_state(context), user_id=user_id)
+            self.ui_emit("state", await self.ui_state(context), user_id=user_id)
 
     # ── actions ────────────────────────────────────────────────────
 
     async def ui_call(self, action: str, args: dict, context: Any = None) -> Any:
         """Run one settings action; admin-only actions check ``context``."""
         self._note_viewer(context)
+        self._note_node(context)
         if action in ADMIN_ACTIONS:
             require_admin(context)
         match action:
             case "refresh":
-                return self.ui_state(context)
+                return await self.ui_state(context)
             case "bind_start":
                 return await self.bind_start(getattr(context, "user_id", None))
             case "bind_cancel":
@@ -153,7 +185,7 @@ class QQBotUI(UIOwnerMixin):
             self.ui_emit("bind", replaced, user_id=self._bind_user)
         self._bind_user = user_id
         self._bind = {"phase": "starting", "url": "", "message": ""}
-        self._push()
+        await self._push()
         self._task = asyncio.create_task(self._run_bind(user_id))
         return {"ok": True}
 
@@ -167,7 +199,7 @@ class QQBotUI(UIOwnerMixin):
         self._bind_user = None
         cancelled = {"kind": "cancelled", "message": "Binding cancelled."}
         self.ui_emit("bind", cancelled, user_id=target)
-        self._push()
+        await self._push()
         return {"ok": True}
 
     async def aclose(self) -> None:
@@ -188,9 +220,9 @@ class QQBotUI(UIOwnerMixin):
             async for step in qq_bind.bind_flow(store=self.store):
                 self._apply_step(step)
                 if step.kind == "done":
-                    await hub_registry.apply_credentials(step.app_id)
+                    await self._apply_credentials(step.app_id)
                 self.ui_emit("bind", asdict(step), user_id=user_id)
-                self._push()
+                await self._push()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -199,7 +231,7 @@ class QQBotUI(UIOwnerMixin):
             self.ui_emit(
                 "bind", {"kind": "error", "message": str(exc)}, user_id=user_id
             )
-            self._push()
+            await self._push()
         finally:
             if self._task is asyncio.current_task():
                 self._task = None
@@ -234,8 +266,8 @@ class QQBotUI(UIOwnerMixin):
         except QQBotError as exc:
             return {"ok": False, "message": str(exc)}
         self.store.save(creds, make_default=bool(args.get("make_default", True)))
-        await hub_registry.apply_credentials(app_id)
-        self._push()
+        await self._apply_credentials(app_id)
+        await self._push()
         return {"ok": True, "app_id": app_id}
 
     async def test(self, args: dict) -> dict:
@@ -254,6 +286,6 @@ class QQBotUI(UIOwnerMixin):
         removed = self.store.remove(app_id)
         if removed is None:
             return {"ok": False, "message": "no such bot stored"}
-        await hub_registry.apply_credentials(removed)
-        self._push()
+        await self._apply_credentials(removed)
+        await self._push()
         return {"ok": True, "app_id": removed}

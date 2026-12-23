@@ -63,6 +63,7 @@ ui:
   i18n:
     en: ui/i18n/en.json
   handler: kt_qqbot.ui_owner:QQBotUI
+  node: kt_qqbot.node
   contributes:
     - kind: settings
       id: qqbot

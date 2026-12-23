@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -87,7 +88,35 @@ def fake_check(monkeypatch):
     return checked
 
 
+class Nodes:
+    """The nodes of two accounts, or nobody who answers."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    async def call_all(self, function, **args):
+        self.asked.append((function, args))
+        if not self.answers:
+            raise ConnectionError("the node is starting")
+        return self.answers
+
+
 class TestSettingsOwner:
+    async def test_bots_that_run_in_other_processes(self, fake_check):
+        for app_id in (APP_ID, "55"):
+            CredentialStore().save(Credentials(app_id, SECRET))
+        fatal = {"name": "", "gateway": "fatal"}
+        ready = {"name": "kohaku-bot", "gateway": "ready"}
+        nodes = Nodes({APP_ID: ready}, {APP_ID: fatal})
+        owner = QQBotUI()
+        state = await owner_state(owner, replace(SINGLE_USER, node=nodes))
+        rows = {b["app_id"]: (b["name"], b["gateway"]) for b in state["bots"]}
+        assert rows == {APP_ID: ("kohaku-bot", "ready"), "55": ("", "not running")}
+        await owner_call(owner, "unbind", {"app_id": APP_ID}, SINGLE_USER)
+        assert ("apply_credentials", {"app_id": APP_ID}) in nodes.asked
+        state = await owner_state(owner, replace(SINGLE_USER, node=Nodes()))
+        assert [b["gateway"] for b in state["bots"]] == ["unknown"]
+
     async def test_state_never_contains_a_secret(self, monkeypatch, fake_check):
         owner = QQBotUI()
         CredentialStore().save(Credentials(APP_ID, SECRET))
@@ -182,11 +211,11 @@ class TestSettingsOwner:
         owner = QQBotUI()
         events = _recorder(owner)
         await owner_call(owner, "bind_start", {})
-        await _until(lambda: owner.ui_state()["bind"]["phase"] == "waiting")
+        await _until(lambda: owner._bind["phase"] == "waiting")
         task = owner._task
         assert (await owner_call(owner, "bind_cancel", {})) == {"ok": True}
         assert task.cancelled() and closed.is_set()
-        assert owner.ui_state()["bind"]["phase"] == "cancelled"
+        assert (await owner.ui_state())["bind"]["phase"] == "cancelled"
         assert events[-2] == (
             "bind",
             {"kind": "cancelled", "message": "Binding cancelled."},
@@ -204,10 +233,10 @@ class TestSettingsOwner:
         owner = QQBotUI()
         events = _recorder(owner)
         await owner_call(owner, "bind_start", {})
-        await _until(lambda: owner.ui_state()["bind"]["url"].endswith("T1"))
+        await _until(lambda: owner._bind["url"].endswith("T1"))
         first = owner._task
         await owner_call(owner, "bind_start", {})
-        await _until(lambda: owner.ui_state()["bind"]["url"].endswith("T2"))
+        await _until(lambda: owner._bind["url"].endswith("T2"))
         assert first.cancelled()
         kinds = [d["kind"] for e, d in events if e == "bind"]
         assert kinds == ["show_qr", "cancelled", "show_qr"], "the old flow is reported"
@@ -237,14 +266,16 @@ class TestSettingsOwner:
         targets: list = []
         events = _recorder(owner, targets)
         await owner_call(owner, "bind_start", {}, ADMIN)
-        await _until(lambda: owner.ui_state(ADMIN)["bind"]["url"])
+        await _until(lambda: owner._bind["url"])
         assert ("bind", ADMIN.user_id) in targets
         assert {t for t in targets if not isinstance(t, tuple)} == {ADMIN.user_id}
-        assert owner.ui_state(_ctx(2, admin=True))["bind"]["url"], "admins see it"
-        hidden = owner.ui_state(USER)["bind"]
+        assert (await owner.ui_state(_ctx(2, admin=True)))["bind"][
+            "url"
+        ], "admins see it"
+        hidden = (await owner.ui_state(USER))["bind"]
         assert hidden["url"] == "" and hidden["phase"] == "waiting"
-        assert owner.ui_state(ANONYMOUS)["bind"]["url"] == ""
-        assert owner.ui_state(SINGLE_USER)["bind"]["url"]
+        assert (await owner.ui_state(ANONYMOUS))["bind"]["url"] == ""
+        assert (await owner.ui_state(SINGLE_USER))["bind"]["url"]
         await owner_call(owner, "bind_cancel", {}, ADMIN)
         binds = [t for t in targets if isinstance(t, tuple)]
         assert binds == [("bind", ADMIN.user_id)] * 2, "bind steps reach the starter"
@@ -407,7 +438,7 @@ async def test_settings_state_shows_the_persisted_bot_name(make_hub):
     hub = make_hub()
     hub.remember_identity({"id": "B1", "username": "kohaku-bot"})
     hub_registry._HUBS[APP_ID] = hub
-    assert QQBotUI().ui_state()["bots"][0]["name"] == "kohaku-bot"
+    assert (await QQBotUI().ui_state())["bots"][0]["name"] == "kohaku-bot"
     reopened = make_hub()
     assert reopened.bot_identity["username"] == "kohaku-bot"
     hub_registry._HUBS.clear()
