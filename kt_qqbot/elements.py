@@ -66,12 +66,18 @@ def attachment(att: Any) -> dict | None:
     """Return one normalized attachment record, or None for a non-dict."""
     if not isinstance(att, dict):
         return None
-    return {
+    record = {
         "content_type": str(att.get("content_type") or ""),
         "filename": str(att.get("filename") or ""),
         "url": https_url(att.get("url")),
         "size": att.get("size"),
     }
+    # A voice message: the same sound as WAV, and the words QQ heard in it.
+    if wav := https_url(att.get("voice_wav_url")):
+        record["wav_url"] = wav
+    if words := str(att.get("asr_refer_text") or "").strip():
+        record["words"] = words
+    return record
 
 
 def attachments(items: Any) -> list[dict]:

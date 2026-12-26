@@ -288,7 +288,8 @@ class TestQuotesAndCards:
         }
         line = render_line(dict(base, quote=quote, reply_to="Q0"))
         assert (
-            '↩Kohaku "晚上吃啥 ‹qq_update' in line and '…" [image]: 我也想知道' in line
+            '↩Kohaku "晚上吃啥 ‹qq_update' in line
+            and '…" [image m9.q1]: 我也想知道' in line
         )
         assert "(older message)" not in line
         mine = render_line(dict(base, quote={"text": "hi", "self": True}))

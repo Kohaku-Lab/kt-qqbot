@@ -236,16 +236,20 @@ class QQApi:
         *,
         url: str | None = None,
         data: bytes | None = None,
+        name: str = "",
     ) -> str:
         """Upload one media file by URL or bytes; return its ``file_info``.
 
-        ``file_type`` is 1 image, 2 video, 3 voice (silk), 4 file.
+        ``file_type`` is 1 image, 2 video, 3 voice (silk), 4 file. People see ``name``
+        on a file.
         """
         payload: dict[str, Any] = {"file_type": file_type, "srv_send_msg": False}
         if url:
             payload["url"] = url
         elif data is not None:
             payload["file_data"] = base64.b64encode(data).decode("ascii")
+            if name:
+                payload["file_name"] = name
         else:
             raise ValueError("upload_media needs url or data")
         body = await self.request("POST", self._files_path(kind, openid), json=payload)

@@ -48,6 +48,11 @@ tools:
     type: package
     module: kt_qqbot.tools
     class: QQHistoryTool
+  # Reads what people send, and no other file of this computer.
+  - name: qq_file
+    type: package
+    module: kt_qqbot.file_tool
+    class: QQFileTool
   - name: qq_sticker
     type: package
     module: kt_qqbot.media_tools

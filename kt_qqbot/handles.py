@@ -1,6 +1,7 @@
 """Media handles ``qq_send`` resolves: chat attachments and recent image searches.
 
-``m12.1`` is attachment 1 of message m12 (optionally ``<chat>/m12.1``);
+``m12.1`` is attachment 1 of message m12 (optionally ``<chat>/m12.1``), ``m12.q1``
+the first one of the message that m12 quotes;
 ``img:2`` is candidate 2 of the creature's latest ``qq_image_search``.
 """
 
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
     from kt_qqbot.image_search import ImageResult
 
 _CHAT_HANDLE = re.compile(
-    r"^(?:(?P<chat>[A-Za-z0-9_:.-]+)/)?m(?P<seq>\d+)\.(?P<idx>\d+)$"
+    r"^(?:(?P<chat>[A-Za-z0-9_:.-]+)/)?m(?P<seq>\d+)\.(?P<key>q?\d+)$"
 )
 SEARCH_TTL_S = 15 * 60
 MAX_OWNERS = 256
@@ -30,12 +31,12 @@ def owner_of(context: Any) -> str:
     )
 
 
-def parse_chat_handle(spec: str) -> tuple[str | None, int, int] | None:
-    """Return ``(chat or None, seq, attachment index)`` for ``[chat/]m<seq>.<n>``."""
+def parse_chat_handle(spec: str) -> tuple[str | None, int, str] | None:
+    """Return ``(chat or None, seq, "<n>" or "q<n>")`` for ``[chat/]m<seq>.[q]<n>``."""
     match = _CHAT_HANDLE.match(spec.strip())
     if match is None:
         return None
-    return match.group("chat"), int(match.group("seq")), int(match.group("idx"))
+    return match.group("chat"), int(match.group("seq")), match.group("key")
 
 
 class SearchHandles:

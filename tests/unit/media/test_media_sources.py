@@ -96,8 +96,9 @@ def test_handles_are_rendered_per_attachment():
 
 
 def test_parse_chat_handle():
-    assert parse_chat_handle("m12.1") == (None, 12, 1)
-    assert parse_chat_handle("g_ab12/m3.2") == ("g_ab12", 3, 2)
+    assert parse_chat_handle("m12.1") == (None, 12, "1")
+    assert parse_chat_handle("g_ab12/m3.2") == ("g_ab12", 3, "2")
+    assert parse_chat_handle("m12.q1") == (None, 12, "q1")
     assert parse_chat_handle("m12") is None
     assert parse_chat_handle("sticker:x") is None
 
@@ -118,8 +119,8 @@ async def test_resend_chat_media(make_hub, fake_api, tmp_path):
         (1, "https://cdn.test/cat.png"),
         (2, "https://cdn.test/v.mp4"),
     ]
-    file_in_group = await send.execute({"media": "m1.3"}, context=ctx)
-    assert "group chats do not take file" in file_in_group.error
+    assert (await send.execute({"media": "m1.3"}, context=ctx)).success
+    assert fake_api.sent("/files")[-1]["file_type"] == 4
     missing = await send.execute({"media": "m1.9"}, context=ctx)
     assert "m1.9" in missing.error and "no attachment" in missing.error
     pruned = await send.execute({"media": "m99.1"}, context=ctx)

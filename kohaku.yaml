@@ -1,5 +1,5 @@
 name: kt-qqbot
-version: 0.3.3
+version: 0.3.4
 framework: ">=2.2.0,<4.0.0"
 description: >-
   QQ bot for KohakuTerrarium: a qq_feed trigger that delivers QQ private and
@@ -28,6 +28,9 @@ tools:
   - name: qq_history
     module: kt_qqbot.tools
     class: QQHistoryTool
+  - name: qq_file
+    module: kt_qqbot.file_tool
+    class: QQFileTool
   - name: qq_watch
     module: kt_qqbot.tools
     class: QQWatchTool

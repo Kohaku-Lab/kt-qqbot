@@ -3,9 +3,7 @@
 from kt_qqbot.errors import QQApiError
 
 LINK_REFUSED_CODE = 40054010
-MEDIA_ACCEPTED = (
-    "images (png/jpg/gif/webp), mp4 video, silk voice, and files in private chats"
-)
+MEDIA_ACCEPTED = "images (png/jpg/gif/webp), mp4 video, silk voice, and files"
 
 UNBOUND = "the bot is unbound. Stop sending; the operator must run kt-qqbot login."
 CLOSED_WINDOW = (

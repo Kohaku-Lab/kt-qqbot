@@ -35,6 +35,7 @@ from kt_qqbot.outbound import (
 )
 from kt_qqbot.paths import root_dir
 from kt_qqbot.persona import find_persona
+from kt_qqbot.received import find_received
 from kt_qqbot.render import chat_title, media_kind
 from kt_qqbot.stickers import StickerLibrary
 from kt_qqbot.trigger import QQFeedTrigger, feeds_of
@@ -78,7 +79,6 @@ Send one chat message to a QQ chat (private or group) that your feed delivered.
   direct link to the media (not a web page) on a public host.
 - Voice must be SILK; other audio is converted when the voice codec is
   installed. Files over 5 MB cannot be sent yet.
-- Group chats do not take `file` messages.
 - Every message is a reply to a recent incoming message: within 5 min in a
   group (5 replies per message) and 60 min in a private chat (4 replies). QQ
   has no other way for a bot to speak; when no reply is left the result says
@@ -111,9 +111,12 @@ def _seq(tag: Any) -> int | None:
 
 
 def resolve_chat(
-    context: ToolContext | None, handle: str | None
+    context: ToolContext | None, handle: str | None, name_it: str = "with `to`"
 ) -> tuple[QQFeedTrigger, str] | str:
-    """Return ``(feed, conv)`` for a chat handle, or an error message."""
+    """Return ``(feed, conv)`` for a chat handle, or an error message.
+
+    ``name_it`` says how the calling tool is told which chat is meant.
+    """
     feeds = feeds_of(getattr(context, "agent", None))
     if not feeds:
         return (
@@ -131,9 +134,9 @@ def resolve_chat(
         if not handles:
             return (
                 "no chat delivered yet. Wait for chat to arrive, then name it "
-                "with `to`."
+                f"{name_it}."
             )
-        return f"say which chat with `to`; recent chats: {', '.join(handles)}"
+        return f"say which chat {name_it}; recent chats: {', '.join(handles)}"
     for feed in feeds:
         cid = feed.hub.store.resolve_handle(handle.strip())
         if cid is not None and feed.known(cid):
@@ -155,7 +158,6 @@ class QQSendTool(BaseTool):
         super().__init__(config)
         self.max_chars = max(int(options.get("max_chars", MAX_MESSAGE_CHARS)), 1)
         self.http = options.get("http")
-        self.allow_group_files = bool(options.get("allow_group_files", False))
         self.mention_format = str(options.get("mention_format", "plain"))
         if self.mention_format not in ("markdown", "plain"):
             raise ValueError("mention_format must be 'markdown' or 'plain'")
@@ -330,12 +332,6 @@ class QQSendTool(BaseTool):
                     spec, media_type, resolve, size_limit=limit, client=self.http
                 )
             items.append(handle)
-        if cid.startswith("group:") and not self.allow_group_files:
-            if any(item.media_type == "file" for item in items):
-                raise MediaError(
-                    "QQ group chats do not take file messages. Send it in a "
-                    "private chat, or as an image or video."
-                )
         return items
 
     async def _resolve_handle(
@@ -387,7 +383,7 @@ class QQSendTool(BaseTool):
         parsed = parse_chat_handle(spec)
         if parsed is None:
             return None
-        chat, seq, index = parsed
+        chat, seq, key = parsed
         store = feed.hub.store
         source = cid
         if chat is not None:
@@ -397,21 +393,11 @@ class QQSendTool(BaseTool):
                     f"unknown chat {chat!r}; you can only use chats your feed "
                     "delivered. Use a chat handle from a <qq_update> block."
                 )
-        record = store.get(source, seq)
-        if record is None:
-            raise MediaError(
-                f"m{seq} is no longer kept. Ask the sender to post it again."
-            )
-        attachments = record.get("attachments") or []
-        if not 1 <= index <= len(attachments):
-            raise MediaError(
-                f"{spec}: m{seq} has no attachment {index}. Use a tag the feed "
-                "shows, such as [image m12.1]."
-            )
-        att = attachments[index - 1]
+        found = find_received(store, source, seq, key)
+        record, att = found.record, found.attachment
         kind = media_type or media_kind(att.get("content_type", ""))
-        name = att.get("filename") or f"m{seq}.{index}"
-        cached = cached_attachment(feed.hub.app_id, str(record.get("msg_id")), index)
+        name = att.get("filename") or f"m{seq}.{key}"
+        cached = cached_attachment(feed.hub.app_id, found.msg_id, key)
         age = time.time() - float(record.get("recv") or record.get("ts") or 0)
         url = str(att.get("url") or "")
         if age > ATTACHMENT_TTL_S or not url.startswith("https://"):

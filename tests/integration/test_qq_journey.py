@@ -1,10 +1,11 @@
 """Whole kt-qqbot flow inside a real Terrarium engine with a scripted LLM.
 
 One journey: credentials → router creature → first private message spawns a
-per-chat creature that replies through qq_send with text, an image and a file → a group chat spawns a
+per-chat creature that replies through qq_send with text, an image and a sticker → a group chat spawns a
 second creature that stays silent → engine shutdown releases the hub →
 a new engine re-spawns both chats, delivers only new messages, and
-continues the persisted passive-reply slots.
+continues the persisted passive-reply slots → a file quoted in a group is read and
+answered with a file.
 """
 
 import asyncio
@@ -26,7 +27,9 @@ from kohakuterrarium.terrarium import LocalTerrariumService, Terrarium
 from kohakuterrarium.testing.llm import ScriptedLLM, ScriptEntry
 
 from kt_qqbot import api as qq_api
+from kt_qqbot import file_tool
 from kt_qqbot import hub as hub_registry
+from kt_qqbot import media
 from kt_qqbot.api import QQApi
 from kt_qqbot.auth.credentials import Credentials, CredentialStore
 from kt_qqbot.hub import CLOSED_WINDOW, QQHub
@@ -49,12 +52,14 @@ def _send(message: str, media: str = "") -> str:
     return f"[/qq_send]\n@@message={message}\n{extra}[qq_send/]"
 
 
-def _script(image: str, document: str) -> list[ScriptEntry]:
+def _script(image: str, document: str, sheet: Path) -> list[ScriptEntry]:
     both = _send("hi there", image) + "\n" + _send("", document)
     return [
         ScriptEntry(response=both, match="hello bot"),
         ScriptEntry(response="(private thought only)", match="group chatter"),
         ScriptEntry(response=_send("welcome back"), match="are you there"),
+        ScriptEntry(response="[/qq_file]\n@@file=m1.q1\n[qq_file/]", match="sum it up"),
+        ScriptEntry(response=_send("300 too much", sheet), match="rent: 1200"),
         ScriptEntry(response="(done)"),
     ]
 
@@ -144,7 +149,7 @@ async def test_router_journey(tmp_path, monkeypatch, fake_api):
     stickers = root_dir() / "stickers"
     stickers.mkdir(parents=True)
     (stickers / "happy.png").write_bytes(b"\x89PNG sticker")
-    script = _script("m1.1", "sticker:happy.png")
+    script = _script("m1.1", "sticker:happy.png", tmp_path / "sum.csv")
     llms: dict[str, list[ScriptedLLM]] = {}
 
     def create(config, *args, **kwargs):
@@ -303,6 +308,7 @@ async def test_router_journey(tmp_path, monkeypatch, fake_api):
     lookups = [p for m, p, _ in fake_api.requests if p.endswith("/info")]
     assert lookups.count("/v2/groups/G1/info") == 1, "the name survives a restart"
     assert lookups.count("/v2/groups/GP/info") == 1, "a refused lookup is not retried"
+    await _file_phase(tmp_path, monkeypatch, fake_api, hub2, llms)
     refused_meta = hub2.store.conv_meta("group:GP")
     assert refused_meta["name_failed_at"] and not hub2.store.conv_name("group:GP")
     await engine2.shutdown()
@@ -310,6 +316,47 @@ async def test_router_journey(tmp_path, monkeypatch, fake_api):
 
     # Dashboard: the package and plugin owners through the core owner RPC.
     _dashboard_phase(tmp_path, monkeypatch, template_dir=tmp_path / "template")
+
+
+async def _file_phase(tmp_path, monkeypatch, fake_api, hub, llms) -> None:
+    """A group in which the bot hears only who mentions it: the file is in the quote."""
+
+    async def allow(url):
+        assert url.startswith("https://files.test/")
+
+    def serve(request):
+        return httpx.Response(200, content="budget: 900\nrent: 1200".encode())
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(serve))
+    note = {
+        "content_type": "file",
+        "filename": "budget.txt",
+        "url": "https://files.test/download?rkey=x",
+    }
+    asked = group_event(
+        "GF-1",
+        "GF",
+        "P1",
+        "<@BOTJ> sum it up",
+        message_type=103,
+        msg_elements=[{"content": "", "attachments": [note]}],
+        mentions=[{"is_you": True}],
+    )
+    (tmp_path / "sum.csv").write_text("over,300", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(media, "check_public_url", allow)
+        patch.setattr(file_tool.httpx, "AsyncClient", lambda *a, **k: client)
+        await hub.on_dispatch(EVENT_GROUP, asked)
+        await _until(lambda: "/v2/groups/GF/files" in _paths(fake_api))
+    calls = llms["qq-g_gf"][-1].call_log
+    assert "[file:budget.txt m1.q1]" in str(calls[0][-1]["content"])
+    assert "rent: 1200" in str(calls[1]), "the creature reads the file"
+    upload = fake_api.sent("/files")[-1]
+    assert (upload["file_type"], upload["file_name"]) == (4, "sum.csv")
+
+
+def _paths(fake_api) -> list[str]:
+    return [path for _, path, _ in fake_api.requests]
 
 
 def _dashboard_phase(tmp_path: Path, monkeypatch, template_dir: Path) -> None:

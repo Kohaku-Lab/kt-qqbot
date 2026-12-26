@@ -8,6 +8,7 @@ from kohakuterrarium.llm.message import ContentPart, ImagePart, TextPart
 QUOTE_PREVIEW_CHARS = 40
 NAME_CHARS = 32
 CARD_CHARS = 80
+VOICE_CHARS = 500
 CONTINUATION = "\n    "
 CHAT_TYPES = {"c2c": "private", "group": "group"}
 
@@ -54,31 +55,34 @@ def media_kind(content_type: str) -> str:
     return "file"
 
 
-def _media(message: dict) -> str:
+def _media(items: list | None, seq: int | None, quoted: bool = False) -> str:
+    """Marks with the handles of attachments, those of a quoted message as ``m12.q1``."""
     marks = []
-    seq = message.get("seq")
-    for index, att in enumerate(message.get("attachments") or [], start=1):
-        handle = f"m{seq}.{index}"
+    for index, att in enumerate(items or [], start=1):
+        if not isinstance(att, dict):
+            continue
+        handle = f"m{seq}.{'q' if quoted else ''}{index}"
         kind = media_kind(att.get("content_type", ""))
         if kind == "file":
             marks.append(f"[file:{safe_name(att.get('filename') or 'file')} {handle}]")
+        elif words := voice_words(att):
+            marks.append(f"[{kind} {handle}: {words}]")
         else:
             marks.append(f"[{kind} {handle}]")
     return (" " + " ".join(marks)) if marks else ""
+
+
+def voice_words(attachment: dict) -> str:
+    """The words QQ heard in a voice message, on one line; "" when it gave none."""
+    words = str(attachment.get("words") or "")
+    return safe_name(words, VOICE_CHARS) if words else ""
 
 
 def _preview(text: str) -> str:
     return _clip(_SPACES.sub(" ", neutralize(text)).strip(), QUOTE_PREVIEW_CHARS)
 
 
-def _quote_marks(items: list) -> str:
-    kinds = [
-        media_kind(a.get("content_type", "")) for a in items if isinstance(a, dict)
-    ]
-    return " ".join(f"[{kind}]" for kind in kinds)
-
-
-def _platform_quote(quote: dict) -> str:
+def _platform_quote(quote: dict, seq: int | None) -> str:
     """Render a quote the platform carried inline (the quoted message is not stored)."""
     who = "you" if quote.get("self") else quote.get("alias") or quote.get("name")
     parts = ["↩"]
@@ -87,7 +91,7 @@ def _platform_quote(quote: dict) -> str:
     preview = _preview(str(quote.get("text") or ""))
     if preview:
         parts.append(f'"{preview}"')
-    marks = _quote_marks(quote.get("attachments") or [])
+    marks = _media(quote.get("attachments"), seq, quoted=True).strip()
     if marks:
         parts.append(marks)
     if len(parts) == 1:
@@ -113,8 +117,9 @@ def render_line(message: dict, quoted: dict | None = None) -> str:
         who = "you" if quoted.get("self") else safe_name(quoted.get("alias") or "?")
         preview = _preview(quoted.get("content", ""))
         quote = f' ↩m{quoted.get("seq")} {who} "{preview}"'
+        quote += _media(quoted.get("attachments"), quoted.get("seq"))
     elif isinstance(message.get("quote"), dict):
-        quote = _platform_quote(message["quote"])
+        quote = _platform_quote(message["quote"], message.get("seq"))
     elif message.get("reply_to"):
         quote = " ↩(older message)"
     text = safe_text(message.get("content", ""))
@@ -123,9 +128,8 @@ def render_line(message: dict, quoted: dict | None = None) -> str:
         label = safe_name(card, CARD_CHARS) if card else ""
         text = f"{text} [card: {label}]" if label else f"{text} [card]"
         text = text.lstrip()
-    return (
-        f"[{_clock(message.get('ts'))}] {tag} {sender}{quote}: {text}{_media(message)}"
-    )
+    marks = _media(message.get("attachments"), message.get("seq"))
+    return f"[{_clock(message.get('ts'))}] {tag} {sender}{quote}: {text}{marks}"
 
 
 def render_block(name: str, attrs: dict[str, str], lines: list[str]) -> str:

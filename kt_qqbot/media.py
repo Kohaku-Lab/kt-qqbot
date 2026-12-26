@@ -1,9 +1,11 @@
-"""Inbound image download, with a public-address guard."""
+"""Download what people send, with a public-address guard."""
 
 import asyncio
 import base64
 import ipaddress
+import os
 import socket
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -22,6 +24,10 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 DOWNLOAD_TIMEOUT_S = 30.0
 IMAGE_TIMEOUT_S = 5.0
 MAX_CACHED_FILES = 500
+MAX_CACHED_BYTES = 2 * 1024**3
+# QQ itself takes no larger file.
+MAX_FILE_BYTES = 200 * 1024 * 1024
+MAX_REDIRECTS = 3
 
 
 @dataclass
@@ -37,6 +43,13 @@ class ImageOptions:
 
 class BlockedAddress(ValueError):
     """The URL resolves to an address that must not be fetched."""
+
+
+class FileTooLarge(ValueError):
+    """The file has more bytes than are taken."""
+
+    def __init__(self, limit: int):
+        super().__init__(f"the file is larger than {limit // 1024**2} MB")
 
 
 def _is_public(address: str) -> bool:
@@ -83,26 +96,84 @@ async def fetch_image(
     return b"".join(chunks), mime
 
 
-def _cache_file(app_id: str, msg_id: str, index: int) -> Path:
+async def fetch_file(
+    client: httpx.AsyncClient,
+    url: str,
+    target: Path,
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
+) -> None:
+    """Download any file to ``target``; every hop is checked like an image's address."""
+    current = f"https://{url[7:]}" if url.startswith("http://") else url
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f"part-{uuid.uuid4().hex}")
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            await check_public_url(current)
+            async with client.stream(
+                "GET", current, timeout=DOWNLOAD_TIMEOUT_S, follow_redirects=False
+            ) as resp:
+                if resp.is_redirect and resp.headers.get("location"):
+                    current = str(resp.url.join(resp.headers["location"]))
+                    continue
+                resp.raise_for_status()
+                size = 0
+                with part.open("wb") as out:
+                    async for chunk in resp.aiter_bytes():
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise FileTooLarge(max_bytes)
+                        out.write(chunk)
+            os.replace(part, target)
+            _prune(target.parent, target)
+            return
+        raise ValueError("the address redirects too many times")
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def cache_file(app_id: str, msg_id: str, index: int | str, suffix: str = "") -> Path:
+    """Where the copy of an attachment is kept; nothing of its own name is in it."""
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in msg_id)
-    return media_dir() / app_id / f"{safe}.{index}"
+    return media_dir() / app_id / f"{safe}.{index}{suffix}"
 
 
-def cache_attachment(app_id: str, msg_id: str, index: int, data: bytes) -> Path:
-    """Keep a downloaded attachment so it can be resent later (bounded count)."""
-    path = _cache_file(app_id, msg_id, index)
+def _prune(folder: Path, newest: Path) -> None:
+    """Remove the oldest copies beyond the count and the size that are kept."""
+    files = []
+    for path in folder.iterdir():
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if path != newest:
+            files.append((stat.st_mtime, stat.st_size, path))
+    count, size = 1, newest.stat().st_size
+    for _, bytes_, path in sorted(files, key=lambda file: file[0], reverse=True):
+        count, size = count + 1, size + bytes_
+        if count > MAX_CACHED_FILES or size > MAX_CACHED_BYTES:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.debug("Old copy not removed", error=str(exc))
+
+
+def cache_attachment(app_id: str, msg_id: str, index: int | str, data: bytes) -> Path:
+    """Keep a downloaded attachment so it can be resent later."""
+    path = cache_file(app_id, msg_id, index)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
-    files = sorted(path.parent.iterdir(), key=lambda p: p.stat().st_mtime)
-    for old in files[:-MAX_CACHED_FILES]:
-        old.unlink(missing_ok=True)
+    _prune(path.parent, path)
     return path
 
 
-def cached_attachment(app_id: str, msg_id: str, index: int) -> Path | None:
-    """Return the cached copy of an attachment, if one was kept."""
-    path = _cache_file(app_id, msg_id, index)
-    return path if path.is_file() else None
+def cached_attachment(app_id: str, msg_id: str, index: int | str) -> Path | None:
+    """Return the kept copy of an attachment, if there is one."""
+    path = cache_file(app_id, msg_id, index)
+    if path.is_file():
+        return path
+    copies = path.parent.glob(f"{path.name}.*") if path.parent.is_dir() else ()
+    return next((copy for copy in copies if copy.is_file()), None)
 
 
 async def images_for(

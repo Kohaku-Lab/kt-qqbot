@@ -560,14 +560,23 @@ class QQHub:
             return await uploader.upload(kind, openid, item.file_type, item.data)
         try:
             return await self.api.upload_media(
-                kind, openid, item.file_type, url=item.url, data=item.data
+                kind,
+                openid,
+                item.file_type,
+                url=item.url,
+                data=item.data,
+                name=item.name,
             )
         except QQApiError:
             if item.url is None or item.fallback is None or not item.fallback.is_file():
                 raise
             logger.info("URL upload failed; sending the cached copy", media=item.name)
             return await self.api.upload_media(
-                kind, openid, item.file_type, data=item.fallback.read_bytes()
+                kind,
+                openid,
+                item.file_type,
+                data=item.fallback.read_bytes(),
+                name=item.name,
             )
 
     def _record_self(

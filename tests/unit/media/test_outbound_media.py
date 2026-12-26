@@ -16,11 +16,11 @@ from kt_qqbot import media, outbound
 from kt_qqbot.api import FILE_FILE, FILE_IMAGE, FILE_VIDEO, FILE_VOICE
 from kt_qqbot.errors import MediaError
 from kt_qqbot.outbound import MAX_SINGLE_UPLOAD_BYTES, MediaItem, infer_type
-from kt_qqbot.records import EVENT_C2C, EVENT_GROUP
+from kt_qqbot.records import EVENT_C2C
 from kt_qqbot.tools import QQSendTool
 from kt_qqbot.trigger import QQFeedTrigger
 
-from tests.conftest import c2c_event, group_event
+from tests.conftest import c2c_event
 
 pytestmark = pytest.mark.timeout(20)
 
@@ -186,21 +186,6 @@ class TestQQSendMedia:
         monkeypatch.setattr(outbound, "_encode_silk", fake_encode)
         converted = await send.execute({"media": "hi.wav"}, context=ctx)
         assert converted.success
-        await feed.stop()
-        await hub.close()
-
-    async def test_group_files_are_refused(self, make_hub, fake_api, tmp_path):
-        hub = make_hub()
-        feed, ctx = await _setup(
-            hub, tmp_path, EVENT_GROUP, group_event("G1", "G1", "P", "x")
-        )
-        (tmp_path / "r.pdf").write_bytes(b"pdf")
-        result = await QQSendTool().execute({"media": "r.pdf"}, context=ctx)
-        assert "group" in result.error and "file" in result.error
-        allowed = await QQSendTool(allow_group_files=True).execute(
-            {"media": "r.pdf"}, context=ctx
-        )
-        assert allowed.success
         await feed.stop()
         await hub.close()
 

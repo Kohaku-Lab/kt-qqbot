@@ -8,6 +8,7 @@ The library surface is **a trigger and a few tools**:
 - `qq_feed` (trigger) wakes the creature with new chat as incremental updates.
 - `qq_send` (tool) is the only way the creature speaks in QQ.
 - `qq_history` (tool) reads older messages from the on-disk log.
+- `qq_file` (tool) reads what people send: files, pictures, voice messages.
 - `qq_sticker` (tool) finds stickers in the user's sticker folder.
 - `qq_image_search` (tool) finds images on the web to look at before sending.
 - `qq_watch` (tool) lets a creature install a feed itself.
@@ -119,6 +120,7 @@ delivered.
 | Item | Meaning |
 |---|---|
 | `m12.1` | attachment 1 of message m12 in the target chat, as tagged in the feed (`[image m12.1]`, `[file:x.pdf m12.3]`) |
+| `m12.q1` | attachment 1 of the message that m12 quotes |
 | `u_ab12cd/m12.1` | the same, from another chat this creature's feed delivered |
 | `sticker:<name>` | a sticker from `qq_sticker` |
 | `img:<n>` | candidate n of this creature's latest `qq_image_search` (15 minutes) |
@@ -128,10 +130,11 @@ delivered.
 | an https URL | downloaded by kt-qqbot, then uploaded as bytes (see below) |
 
 Chat attachments are resent from QQ's URL; if that fails, or the message is
-older than a day, the copy kept when the feed downloaded it is used (images
-only; at most 500 kept per bot). Otherwise the tool says the handle is too old. A string is always one item; a JSON-looking string is not split,
-so a sandbox plugin checks exactly the paths that are read (`qq_send` declares
-`media` as a read path). Text goes first, then each media item as its own message; each
+older than a day, the copy that was kept is used: that of a picture the feed
+showed or of anything `qq_file` read. Otherwise the tool says the handle is too old.
+A string is always one item; a JSON-looking string is not split, so a sandbox plugin
+checks exactly the paths that are read (`qq_send` declares `media` as a read path).
+Text goes first, then each media item as its own message; each
 message uses one passive-reply slot. `media_type` (`image`, `video`, `voice`,
 `file`) overrides the type inferred from the extension or MIME type.
 
@@ -146,18 +149,16 @@ message uses one passive-reply slot. `media_type` (`image`, `video`, `voice`,
   for files); `Content-Length` and the streamed (decoded) body must stay under
   the per-type cap in `outbound.URL_LIMITS`; the whole download has a 30 s
   timeout.
-- Files over 5 MB are refused. QQ's chunked upload is not implemented;
+- Files over 5 MB cannot be sent. QQ's chunked upload is not implemented;
   `QQHub.chunked_uploader` (a `ChunkedUploader`) is where it plugs in.
-- Group chats refuse `file` messages unless the tool option
-  `allow_group_files: true` is set.
+- Private chats and groups take all four kinds.
 
 Text longer than `max_chars` is split at paragraph, line, sentence or space
 boundaries into up to 3 messages (each uses a reply slot); longer text is
 refused. Every `NOT SENT` reason ends with the next step (send without
 `reply_to`, wait for the next message, rephrase, send another file …).
 
-`qq_send` options: `max_chars` (default 2000), `allow_group_files` (default
-false), `media_roots` (extra folders local media may come from; by default only
+`qq_send` options: `max_chars` (default 2000), `media_roots` (extra folders local media may come from; by default only
 the creature's working folder, symlinks resolved), `mention_format` (`plain`
 by default: `@<name>` is sent as text, because QQ shows the native mention tag
 raw in plain-text messages; set `markdown` if your bot has QQ markdown
@@ -166,6 +167,26 @@ known member becomes a real mention, `<qqbot-at-user id="…" />`; a name two
 members share always stays text).
 
 Mentions of other members in incoming messages show in the feed as `@<name>`.
+
+### `qq_file`
+
+`qq_file(file, offset?, limit?)` reads what somebody sent, by its tag in the feed
+(`m12.1`, `m12.q1`, `<chat>/m12.1`), only from chats the creature's feed delivered.
+Text comes with line numbers, a PDF as text and pages, a picture as a picture. A
+voice message comes with the words QQ heard and, on KohakuTerrarium 3.0, as sound
+for a model that hears. Archives and office documents cannot be shown.
+
+The file is loaded when the creature asks for it, up to `max_bytes` (tool option,
+default 200 MB, QQ's own limit), from https addresses of public hosts only. The copy
+is kept in `~/.kohakuterrarium/qq-bot/media/<appid>/` under a name made of the
+message id; the sender's file name decides only its ending. At most 500 copies and
+2 GB are kept per bot, the newest ones. A creature that has `read`, `bash` or
+`python` is told the path and may open it; the example creature has none of them, so
+people in QQ can have it read what was sent and no other file.
+
+In a group where the bot does not get all messages, only a message that mentions it
+arrives, and a file cannot mention anybody. There people quote the file and mention
+the bot.
 
 ### `qq_router` plugin
 
@@ -307,7 +328,7 @@ Not kept:
 - events older than QQ's RESUME window, or any event after an INVALID_SESSION
   (QQ has no history API for bots, so they are lost);
 - the private-chat typing state and pending delivery timers (recomputed);
-- downloaded inbound images (they are fetched again only if still delivered).
+- attachments beyond the newest copies (see `qq_file`).
 
 ## Dashboard UI
 

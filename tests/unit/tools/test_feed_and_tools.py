@@ -470,9 +470,6 @@ class TestTools:
         assert lost.error.endswith("Ask the sender to post it again.")
         sticker = await send.execute({"media": "sticker:none.png"}, context=ctx)
         assert "Search with qq_sticker" in sticker.error
-        (tmp_path / "r.pdf").write_bytes(b"pdf")
-        group_file = await send.execute({"media": "r.pdf"}, context=ctx)
-        assert group_file.error.endswith("or as an image or video.")
         split = await send.execute(
             {"message": "一二三四五。六七八九十。甲乙丙。"}, context=ctx
         )
