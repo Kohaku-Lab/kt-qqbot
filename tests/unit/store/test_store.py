@@ -279,6 +279,49 @@ class TestQuotesAndCards:
             "idx": "",
         }
 
+    def test_a_card_of_today_has_its_title_picture_and_address(self):
+        """``ark_data``, as QQ's documents show it."""
+        card = {
+            "ark_type": "miniapp",
+            "ark_name": "小程序",
+            "prompt": "[每日打卡]快来完成今日学习打卡",
+            "fields": {
+                "title": "快来完成今日学习打卡",
+                "source_logo": "https://p.test/logo.png",
+                "preview": "https://p.test/preview_a1",
+                "jump_url": "https://p.test/page?a=1",
+            },
+        }
+        data = {
+            "id": "C1",
+            "group_openid": "G1",
+            "author": {"member_openid": "P1"},
+            "content": "",
+            "message_type": 3,
+            "ark_data": card,
+        }
+        record = parse_message(EVENT_GROUP, data)
+        assert [a["url"] for a in record["attachments"]] == [
+            "https://p.test/preview_a1"
+        ]
+        line = render_line(dict(record, seq=7, alias="Ko"))
+        shown = "[card: 快来完成今日学习打卡] https://p.test/page?a=1 [image m7.1]"
+        assert line.endswith(shown)
+        place = {
+            "ark_name": "位置",
+            "fields": {"address": "一段1号", "jump_url": "x:y"},
+        }
+        assert read_card({"ark_data": place})[0] == "位置 - 一段1号"
+        quote = {"message_type": 103, "msg_elements": [{"ark_data": card}]}
+        assert read_quote(quote)["text"] == "快来完成今日学习打卡"
+
+    @pytest.mark.parametrize(
+        "card", ["x", [], {}, {"fields": "x"}, {"fields": {"title": 3}}]
+    )
+    def test_a_broken_card_never_raises(self, card):
+        data = {"id": "C", "group_openid": "G", "ark_data": card}
+        assert parse_message(EVENT_GROUP, data)["content"] == ""
+
     def test_platform_quote_renders_without_the_stored_message(self):
         base = _msg("group:G", "a", "我也想知道", seq=9, alias="#b2")
         quote = {
@@ -357,7 +400,7 @@ class TestLedger:
         tickets = [ledger.take("group:G", "group") for _ in range(6)]
         assert tickets[:5] == [ReplyTicket("new", i) for i in (1, 2, 3, 4, 5)]
         assert tickets[5] == ReplyTicket("old", 1)
-        now[0] = 10 + 300
+        now[0] = 10 + 3600
         assert ledger.take("group:G", "group") is None
         assert not ledger.usable("group:G", "group")
 

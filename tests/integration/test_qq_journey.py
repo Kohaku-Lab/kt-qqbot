@@ -302,7 +302,9 @@ async def test_router_journey(tmp_path, monkeypatch, fake_api):
     ]
     sixth = await hub2.send("group:GP", "one too many")
     assert not sixth.sent and sixth.reason == CLOSED_WINDOW
-    assert len(fake_api.sent()) == before + 5, "no active message is attempted"
+    assert len(fake_api.sent()) == before + 6, "QQ is asked once for a sixth"
+    assert not (await hub2.send("group:GP", "still too many")).sent
+    assert len(fake_api.sent()) == before + 6, "and not again"
     await hub2.on_dispatch(EVENT_GROUP, group_event("GP-2", "GP", "P3", "again"))
     await asyncio.sleep(0.05)
     lookups = [p for m, p, _ in fake_api.requests if p.endswith("/info")]

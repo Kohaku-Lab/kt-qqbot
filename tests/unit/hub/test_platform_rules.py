@@ -37,7 +37,12 @@ def test_official_budgets_per_kind():
     ledger.note_inbound("group:G", "g")
     ledger.note_inbound("c2c:U", "u")
     group = [ledger.take("group:G", "group") for _ in range(6)]
-    assert group[:5] == [ReplyTicket("g", i) for i in range(1, 6)] and group[5] is None
+    assert group == [ReplyTicket("g", i) for i in range(1, 7)]
+    ledger.exhaust("group:G", "group", "g")
+    assert ledger.take("group:G", "group") is None, "the sixth was refused"
+    assert not ledger.usable("group:G", "group")
+    ledger.note_inbound("group:G", "next")
+    assert [ledger.take("group:G", "group") for _ in range(6)][5] is None
     c2c = [ledger.take("c2c:U", "c2c") for _ in range(5)]
     assert c2c[:4] == [ReplyTicket("u", i) for i in range(1, 5)] and c2c[4] is None
     ledger.note_inbound("c2c:V", "v")
@@ -46,13 +51,24 @@ def test_official_budgets_per_kind():
     now[0] = 60 * 60
     assert not ledger.usable("c2c:V", "c2c")
     ledger.note_inbound("group:H", "h", at=now[0])
-    now[0] += 299
+    now[0] += 60 * 60 - 1
     assert ledger.usable("group:H", "group")
     now[0] += 1
     assert not ledger.usable("group:H", "group")
     custom = ReplyLedger(max_replies={"group": 2}, windows={"group": 10})
     custom.note_inbound("group:G", "g")
     assert [custom.take("group:G", "group") for _ in range(3)][2] is None
+
+
+async def test_the_group_of_the_maker_takes_fifty_replies(make_hub, fake_api):
+    fake_api.own_groups.add("G")
+    hub = make_hub()
+    await hub.on_dispatch(EVENT_GROUP, group_event("G1", "G", "P", "x"))
+    for number in range(50):
+        assert (await hub.send("group:G", f"r{number}")).sent, number
+    assert not (await hub.send("group:G", "one too many")).sent
+    assert len(fake_api.sent()) == 50
+    await hub.close()
 
 
 async def test_every_received_message_is_a_slot_source(make_hub):
@@ -164,7 +180,6 @@ async def test_closed_window_never_calls_the_api(make_hub, fake_api):
     )
     result = await hub.send("group:G", "late")
     assert not result.sent and result.reason == CLOSED_WINDOW
-    assert "5 min" in CLOSED_WINDOW and "60 min" in CLOSED_WINDOW
     assert fake_api.sent() == []
     await hub.close()
 
@@ -177,7 +192,8 @@ async def test_slot_errors_close_the_slot(make_hub, fake_api, code):
     result = await hub.send("group:G", "hi")
     assert not result.sent and result.reason == CLOSED_WINDOW
     assert hub.ledger.free_slots("group:G", "group") == 0
-    assert hub.store.slots()["G1"]["used"] == 5
+    assert len(fake_api.sent()) == 1, "it is not tried again, nor kept as free"
+    assert hub.store.slots()["G1"]["used"] >= 5
     await hub.close()
 
 

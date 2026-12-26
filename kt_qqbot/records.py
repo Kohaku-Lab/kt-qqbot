@@ -5,7 +5,13 @@ import time
 from datetime import datetime
 from typing import Any
 
-from kt_qqbot.elements import attachments, read_card, read_quote, scene_value
+from kt_qqbot.elements import (
+    attachments,
+    card_link,
+    read_card,
+    read_quote,
+    scene_value,
+)
 
 EVENT_C2C = "C2C_MESSAGE_CREATE"
 EVENT_GROUP_AT = "GROUP_AT_MESSAGE_CREATE"
@@ -101,7 +107,8 @@ def parse_message(event: str, data: dict, bot_id: str = "") -> dict | None:
     ``content``, ``ts``, ``attachments``, ``mention``, ``reply_to``, ``self``,
     and when present ``msg_idx`` (the platform's quote index of this message),
     ``quote`` (``{text, attachments, author, name, idx}`` of a quoted message)
-    and ``card`` (the label of a shared card). Card images join ``attachments``.
+    ``card`` (the label of a shared card) and ``card_link`` (where it leads).
+    Card images join ``attachments``.
     """
     if event not in MESSAGE_EVENTS:
         return None
@@ -149,4 +156,6 @@ def parse_message(event: str, data: dict, bot_id: str = "") -> dict | None:
         record["quote"] = quote
     if card is not None:
         record["card"] = card
+        if link := card_link(data):
+            record["card_link"] = link
     return record

@@ -8,6 +8,7 @@ from kohakuterrarium.llm.message import ContentPart, ImagePart, TextPart
 QUOTE_PREVIEW_CHARS = 40
 NAME_CHARS = 32
 CARD_CHARS = 80
+LINK_CHARS = 500
 VOICE_CHARS = 500
 CONTINUATION = "\n    "
 CHAT_TYPES = {"c2c": "private", "group": "group"}
@@ -127,6 +128,8 @@ def render_line(message: dict, quoted: dict | None = None) -> str:
     if card is not None:
         label = safe_name(card, CARD_CHARS) if card else ""
         text = f"{text} [card: {label}]" if label else f"{text} [card]"
+        if message.get("card_link"):
+            text = f"{text} {safe_name(message['card_link'], LINK_CHARS)}"
         text = text.lstrip()
     marks = _media(message.get("attachments"), message.get("seq"))
     return f"[{_clock(message.get('ts'))}] {tag} {sender}{quote}: {text}{marks}"

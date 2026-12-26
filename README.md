@@ -278,11 +278,12 @@ received message (any message, @-mention or not). Per QQ's rules:
 
 | Chat | Window | Replies per received message |
 |---|---|---|
-| group | 5 min | 5 |
+| group | 60 min | 5; 50 where the maker of the bot is owner or admin of the group |
 | private | 60 min | 4 |
 
 QQ shut down active (unprompted) messages on 2025-04-21, so kt-qqbot never
-tries one. When no reply is left, `qq_send` answers "the reply window has
+tries one. No event says in which groups 50 replies are allowed: kt-qqbot tries the
+sixth once, and after a refusal keeps to 5 in that group for a day. When no reply is left, `qq_send` answers "the reply window has
 closed" without calling QQ. Errors 40034128 / 40034005 / 304103 close that
 slot; 40054005 (duplicate `msg_seq`) is retried once with the next seq. The
 private-chat typing indicator (`typing: true`) uses a reply slot and is sent

@@ -58,6 +58,8 @@ class FakeOpenAPI:
         self.fail_send: str | None = None
         self.fail_upload: str | None = None
         self.fail_codes: list[int] = []
+        # Groups in which the maker of the bot is owner or admin.
+        self.own_groups: set[str] = set()
         self.group_names: dict[str, str] = {}
         self._ids = count(1)
 
@@ -99,6 +101,10 @@ class FakeOpenAPI:
                 return httpx.Response(
                     400, json={"code": code, "message": f"err {code}"}
                 )
+            group = path.split("/")[-2] if "/groups/" in path else ""
+            limit = 50 if group in self.own_groups else 5
+            if group and body.get("msg_seq", 0) > limit:
+                return httpx.Response(400, json={"code": 40034128, "message": "limit"})
             if self.fail_send:
                 return httpx.Response(
                     400, json={"code": 304003, "message": self.fail_send}

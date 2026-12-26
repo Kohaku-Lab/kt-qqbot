@@ -79,8 +79,8 @@ Send one chat message to a QQ chat (private or group) that your feed delivered.
   direct link to the media (not a web page) on a public host.
 - Voice must be SILK; other audio is converted when the voice codec is
   installed. Files over 5 MB cannot be sent yet.
-- Every message is a reply to a recent incoming message: within 5 min in a
-  group (5 replies per message) and 60 min in a private chat (4 replies). QQ
+- Every message is a reply to an incoming message of the last 60 minutes, which
+  takes 5 replies in a group and 4 in a private chat. QQ
   has no other way for a bot to speak; when no reply is left the result says
   the reply window has closed.
 """

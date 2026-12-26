@@ -1,12 +1,14 @@
 """Read quotes and shared cards out of a QQ message payload.
 
-The official docs omit these fields; the shapes are inferred from other
-projects' decoders (LuckyLilliaBot ``qq-official/{types,decode}.ts``).
+A shared card (``message_type`` 3) carries ``ark_data = {ark_type, ark_name, prompt,
+fields: {title, desc, preview, jump_url, address, nickname, ...}}``. The official docs
+omit the other fields; their shapes are inferred from other projects' decoders
+(LuckyLilliaBot ``qq-official/{types,decode}.ts``).
 ``message_scene.ext`` holds ``msg_idx=REFIDX_…`` (this message) and
 ``ref_msg_idx=REFIDX_…`` (the quoted one). With ``message_type == 103`` or a
 ``ref_msg_idx``, ``msg_elements[0]`` is the quoted message: ``content`` as
 ``"=== 消息 1 ===\\n[消息内容] text\\n[消息类型] …"``, plus ``attachments``,
-``author`` and ``msg_idx``. A shared card carries ``ark = {template_id, kv:
+``author`` and ``msg_idx``. A card may also come as ``ark = {template_id, kv:
 [{key, value, obj: [{obj_kv: [{key, value}]}]}]}`` and may carry images in
 ``msg_elements[*].attachments``. Unknown shapes give empty results.
 """
@@ -126,6 +128,7 @@ def read_quote(data: dict) -> dict | None:
     author = author if isinstance(author, dict) else {}
     content = element.get("content")
     text = quoted_text(content) if isinstance(content, str) else ""
+    text = text or (read_card(element, quoting=True)[0] or "")
     return {
         "text": text[:QUOTE_TEXT_CHARS],
         "attachments": attachments(element.get("attachments")),
@@ -155,6 +158,31 @@ def _ark_pairs(ark: dict) -> list[tuple[str, str]]:
     return pairs
 
 
+def _card_pairs(card: dict) -> list[tuple[str, str]]:
+    """The parts of an ``ark_data`` card as an ``ark`` names them, the best first."""
+    fields = card.get("fields")
+    fields = fields if isinstance(fields, dict) else {}
+    found = [
+        ("title", fields.get("title")),
+        ("title", fields.get("nickname")),
+        ("title", card.get("prompt")),
+        ("title", card.get("ark_name")),
+        ("desc", fields.get("desc")),
+        ("desc", fields.get("address")),
+        ("preview", fields.get("preview")),
+    ]
+    return [(key, value) for key, value in found if isinstance(value, str) and value]
+
+
+def card_link(data: dict) -> str:
+    """The https address a shared card leads to, or ""."""
+    card = data.get("ark_data")
+    fields = card.get("fields") if isinstance(card, dict) else None
+    link = fields.get("jump_url") if isinstance(fields, dict) else None
+    link = link.strip() if isinstance(link, str) else ""
+    return https_url(link) if _URL_LIKE.match(link) else ""
+
+
 def _image_type(url: str) -> str:
     lower = url.lower().split("?", 1)[0]
     for suffix, mime in ((".png", "image/png"), (".gif", "image/gif")):
@@ -168,8 +196,8 @@ def _image_type(url: str) -> str:
 def read_card(data: dict, *, quoting: bool = False) -> tuple[str | None, list[dict]]:
     """Return ``(card label, image attachments)`` of a shared card.
 
-    Images come from ark ``kv`` entries whose key names a preview / cover /
-    image, and from ``msg_elements[*].attachments`` (skipped when
+    Images come from the preview of an ``ark_data``, from ark ``kv`` entries
+    whose key names a preview / cover / image, and from ``msg_elements[*].attachments`` (skipped when
     ``quoting``, since the first element is then the quoted message). The
     label is ``"title - desc"`` (possibly ``""``) when an ark is present,
     else None.
@@ -187,11 +215,15 @@ def read_card(data: dict, *, quoting: bool = False) -> tuple[str | None, list[di
         for element in _elements(data):
             for att in attachments(element.get("attachments")):
                 add(att)
-    ark = data.get("ark")
-    if not isinstance(ark, dict):
+    card, ark = data.get("ark_data"), data.get("ark")
+    if isinstance(card, dict) and card:
+        pairs = _card_pairs(card)
+    elif isinstance(ark, dict):
+        pairs = _ark_pairs(ark)
+    else:
         return None, images
     title = desc = ""
-    for key, value in _ark_pairs(ark):
+    for key, value in pairs:
         if _IMAGE_KEY.search(key):
             url = https_url(value) if _URL_LIKE.match(value.strip()) else ""
             if url:

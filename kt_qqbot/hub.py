@@ -534,13 +534,15 @@ class QQHub:
             if ticket is None:
                 return None
             try:
-                return await self.api.send_message(
+                body = await self.api.send_message(
                     kind,
                     openid,
                     msg_id=ticket.msg_id,
                     msg_seq=ticket.msg_seq,
                     **message,
                 )
+                self.ledger.taken(cid, kind, ticket)
+                return body
             except QQApiError as exc:
                 if exc.code in SLOT_CLOSED_CODES:
                     self.ledger.exhaust(cid, kind, ticket.msg_id)

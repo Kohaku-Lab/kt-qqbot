@@ -535,7 +535,7 @@ async def test_reply_window_counts_from_the_earlier_of_send_and_receive(make_hub
     skewed = group_event("S1", "G", "P", "old", timestamp=time.time() + 3600)
     await hub.on_dispatch(EVENT_GROUP, skewed)
     assert hub.ledger.usable("group:G", "group")
-    hub.ledger._clock = lambda: time.time() + 360
+    hub.ledger._clock = lambda: time.time() + 3660
     assert not hub.ledger.usable(
         "group:G", "group"
     ), "a future platform clock must not stretch the window"
@@ -578,7 +578,7 @@ async def test_reply_ledger_survives_hub_restart(make_hub, fake_api, tmp_path):
     assert (
         not full.sent and full.reason == CLOSED_WINDOW
     ), "a spent msg_id is not reused"
-    assert len(fake_api.sent()) == before
+    assert [b["msg_seq"] for b in fake_api.sent()[before:]] == [6]
     part = await hub.send("group:G2", "again")
     assert part.sent
     body = fake_api.sent()[-1]
@@ -587,7 +587,7 @@ async def test_reply_ledger_survives_hub_restart(make_hub, fake_api, tmp_path):
     await hub.api.aclose()
 
     hub = make_hub(store_path=path)
-    hub.ledger._clock = lambda: time.time() + 400
+    hub.ledger._clock = lambda: time.time() + 3700
     hub.ledger.prune()
     assert not hub.ledger.usable("group:G3", "group")
     assert hub.store.slots() == {}, "expired slots are dropped from the vault"

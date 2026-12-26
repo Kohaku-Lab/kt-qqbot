@@ -7,8 +7,8 @@ MEDIA_ACCEPTED = "images (png/jpg/gif/webp), mp4 video, silk voice, and files"
 
 UNBOUND = "the bot is unbound. Stop sending; the operator must run kt-qqbot login."
 CLOSED_WINDOW = (
-    "the reply window has closed (group: someone must speak within 5 min; "
-    "private: 60 min). Wait for the next message, then send."
+    "the reply window has closed (a message can be answered for 60 min: 5 times in a "
+    "group, 4 times in private). Wait for the next message, then send."
 )
 DUPLICATE_SEQ = (
     "QQ saw this reply number twice. Send the same message once more; "
